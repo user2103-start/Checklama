@@ -1,4 +1,9 @@
-[package]
-name = "tgbot"
-version = "0.1.0"
-entry = "bot.blood"
+
+Package {
+    name: "tgbot"
+    version: "0.1.0"
+    entry: "tgbot.main"
+    deps: [
+        Dep { name: "http", source: .Blood }
+    ]
+}
