@@ -1,6 +1,11 @@
 FROM ubuntu:24.04
 
-RUN apt-get update && apt-get install -y curl ca-certificates python3 && rm -rf /var/lib/apt/lists/*
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates python3 tzdata \
+    && rm -rf /var/lib/apt/lists/*
 
 # 1. Install Blood
 RUN curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh \
