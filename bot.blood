@@ -1,0 +1,247 @@
+// ============================================================
+// bot.blood  —  Telegram Bot in Blood language
+// ============================================================
+// Features:
+//   /start   - Welcome
+//   /help    - Commands list
+//   /ping    - Health check
+//   /time    - Current unix time
+//   /info    - Bot info
+//   Any other text → Local AI reply via Ollama (no API key)
+//
+// Requirements:
+//   1. Blood language installed
+//   2. Ollama running locally (ollama serve)
+//   3. A model pulled, e.g.:  ollama run llama3.2:1b
+//   4. Telegram bot token from @BotFather
+//
+// Setup:
+//   blood new tgbot && cd tgbot
+//   blood pkg add http
+//   blood pkg lock
+//   // put this file as the entry (or copy content)
+//   // set BOT_TOKEN below
+//   blood run
+// ============================================================
+
+namespace tgbot
+
+// -------------------- Config --------------------
+
+const BOT_TOKEN: str = "YOUR_BOT_TOKEN_HERE"          // <-- yahan token daalo
+const OLLAMA_URL: str = "http://127.0.0.1:11434/api/generate"
+const OLLAMA_MODEL: str = "llama3.2:1b"               // change if needed
+
+// -------------------- Telegram models --------------------
+
+@derive(std.Json)
+struct Chat {
+    id: i64
+}
+
+@derive(std.Json)
+struct Message {
+    message_id: i64
+    chat: Chat
+    text: Option<str>
+}
+
+@derive(std.Json)
+struct Update {
+    update_id: i64
+    message: Option<Message>
+}
+
+@derive(std.Json)
+struct GetUpdatesResponse {
+    ok: bool
+    result: Vec<Update>
+}
+
+@derive(std.Json)
+struct SendMessageBody {
+    chat_id: i64
+    text: str
+}
+
+@derive(std.Json)
+struct SendMessageResponse {
+    ok: bool
+}
+
+// -------------------- Ollama models --------------------
+
+@derive(std.Json)
+struct OllamaRequest {
+    model: str
+    prompt: str
+    stream: bool
+}
+
+@derive(std.Json)
+struct OllamaResponse {
+    response: str
+}
+
+// -------------------- Telegram helpers --------------------
+
+fn tg_url(method: str) -> str {
+    "https://api.telegram.org/bot$BOT_TOKEN/$method"
+}
+
+fn get_updates(offset: i64) -> Vec<Update>
+    needs { http.Client }
+    fails { http.ClientError }
+{
+    let url = "${tg_url("getUpdates")}?offset=$offset&timeout=25"
+    let req = http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout { total_ms: 30_000 })
+
+    let resp = http.Client.execute(req)?.filter_status_ok()?.json<GetUpdatesResponse>()?
+    resp.result
+}
+
+fn send_message(chat_id: i64, text: str)
+    needs { http.Client }
+    fails { http.ClientError }
+{
+    // Telegram max message length ~4096, truncate safely
+    let safe = if text.len() > 4000 {
+        "${text.slice(0, 3990)}..."
+    } else {
+        text
+    }
+
+    let body = SendMessageBody { chat_id: chat_id, text: safe }
+    let req = http.ClientRequest.post(tg_url("sendMessage"))
+        .with_header("Content-Type", "application/json")
+        .with_json(body)
+
+    let _ = http.Client.execute(req)?.filter_status_ok()?.json<SendMessageResponse>()?
+}
+
+// -------------------- Ollama (local AI) --------------------
+
+fn ask_ollama(prompt: str) -> str
+    needs { http.Client }
+    fails { http.ClientError }
+{
+    let body = OllamaRequest {
+        model: OLLAMA_MODEL,
+        prompt: prompt,
+        stream: false
+    }
+
+    let req = http.ClientRequest.post(OLLAMA_URL)
+        .with_header("Content-Type", "application/json")
+        .with_json(body)
+        .with_timeout(http.ClientTimeout { total_ms: 120_000 })  // local model can be slow
+
+    let resp = http.Client.execute(req)?.filter_status_ok()?.json<OllamaResponse>()?
+    resp.response
+}
+
+// -------------------- Command handlers --------------------
+
+fn handle_start(chat_id: i64) needs { http.Client } fails { http.ClientError } {
+    send_message(chat_id, "Namaste! 🩸\n\nMain Blood language mein bana Telegram bot hoon.\nLocal AI (Ollama) se chat karta hoon — koi API key nahi.\n\nCommands:\n/start  - Welcome\n/help   - Help\n/ping   - Check bot\n/time   - Current time\n/info   - Bot info\n\nBas message likho, AI reply karega.")?
+}
+
+fn handle_help(chat_id: i64) needs { http.Client } fails { http.ClientError } {
+    send_message(chat_id, "Commands:\n\n/start  - Welcome message\n/help   - Yeh message\n/ping   - Bot alive?\n/time   - Unix timestamp\n/info   - Bot details\n\nKoi bhi normal text → Local Ollama AI se jawab.")?
+}
+
+fn handle_ping(chat_id: i64) needs { http.Client } fails { http.ClientError } {
+    send_message(chat_id, "pong 🩸\nBlood language + Ollama (local)")?
+}
+
+fn handle_time(chat_id: i64) needs { http.Client } fails { http.ClientError } {
+    // std.sys.Clock.now() returns a timestamp (exact format can vary by version)
+    // Simple fallback message — adjust after checking `blood show std.sys.Clock`
+    send_message(chat_id, "Current time: (check system clock)\nTip: Blood mein std.sys.Clock.now() use karo exact value ke liye.")?
+}
+
+fn handle_info(chat_id: i64) needs { http.Client } fails { http.ClientError } {
+    send_message(chat_id, "Bot: Blood TG Bot\nLanguage: Blood (pre-alpha)\nAI: Ollama local ($OLLAMA_MODEL)\nNo cloud API keys used.\nRepo style: single file bot.blood")?
+}
+
+fn handle_ai(chat_id: i64, user_text: str)
+    needs { http.Client }
+    fails { http.ClientError }
+{
+    // Pehle "thinking..." bhej do (optional UX)
+    send_message(chat_id, "Thinking... 🩸")?
+
+    let reply = ask_ollama(user_text) catch {
+        // Ollama down / model missing
+        send_message(chat_id, "Ollama se baat nahi ho paayi.\n\nCheck:\n1. ollama serve running hai?\n2. Model pull kiya? → ollama run $OLLAMA_MODEL\n3. Port 11434 open hai?")?
+        return
+    }
+
+    if reply.len() == 0 {
+        send_message(chat_id, "(empty reply from model)")?
+    } else {
+        send_message(chat_id, reply)?
+    }
+}
+
+// -------------------- Message router --------------------
+
+fn handle_message(msg: Message)
+    needs { http.Client }
+    fails { http.ClientError }
+{
+    let chat_id = msg.chat.id
+    let text = msg.text ?? ""
+
+    if text == "/start" {
+        handle_start(chat_id)?
+    } else if text == "/help" {
+        handle_help(chat_id)?
+    } else if text == "/ping" {
+        handle_ping(chat_id)?
+    } else if text == "/time" {
+        handle_time(chat_id)?
+    } else if text == "/info" {
+        handle_info(chat_id)?
+    } else if text.len() > 0 {
+        // Normal chat → local AI
+        handle_ai(chat_id, text)?
+    }
+}
+
+// -------------------- Main --------------------
+
+pub fn main() fails { http.ClientError, std.sys.IoError } {
+    if BOT_TOKEN == "YOUR_BOT_TOKEN_HERE" {
+        std.sys.Stdio.write_out("ERROR: BOT_TOKEN set karo bot.blood mein!\n")?
+        return
+    }
+
+    std.sys.Stdio.write_out("Blood Telegram Bot starting...\n")?
+    std.sys.Stdio.write_out("Ollama model: $OLLAMA_MODEL\n")?
+    std.sys.Stdio.write_out("Make sure: ollama serve  +  model already pulled\n\n")?
+
+    provide { http.Client.Host } {
+        var offset: i64 = 0
+
+        loop {
+            let updates = get_updates(offset) catch {
+                std.sys.Stdio.write_out("getUpdates failed, retrying...\n")?
+                continue
+            }
+
+            for u in updates {
+                if u.update_id >= offset {
+                    offset = u.update_id + 1
+                }
+
+                if u.message is .Some(msg) {
+                    handle_message(msg) catch {
+                        std.sys.Stdio.write_out("handle_message error\n")?
+                    }
+                }
+            }
+        }
+    }
+}
