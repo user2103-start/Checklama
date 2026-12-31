@@ -1,0 +1,4 @@
+[package]
+name = "tgbot"
+version = "0.1.0"
+entry = "bot.blood"
