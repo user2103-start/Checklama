@@ -28,7 +28,7 @@ namespace tgbot
 
 // -------------------- Config --------------------
 
-const BOT_TOKEN: str = "YOUR_BOT_TOKEN_HERE"          // <-- yahan token daalo
+const BOT_TOKEN: str = "8983866185:AAFjQT-hUlr19vutgSuIsJCgBtwGkPvS1eU"          // <-- yahan token daalo
 const OLLAMA_URL: str = "http://127.0.0.1:11434/api/generate"
 const OLLAMA_MODEL: str = "llama3.2:1b"               // change if needed
 
